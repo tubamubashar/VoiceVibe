@@ -36,6 +36,3 @@ python server.py
 ## Webapp link
 https://voicevibe-bugs3-1-churros.streamlit.app/
 
-### Q3. How do MLflow and shared modules keep experiments reproducible?
-- Every Optuna trial logs hyperparameters (`lr`, `hidden_dim`, `dropout`, `batch_size`), epoch-level metrics, confusion matrix artifact, and the best PyTorch model under fixed random seeds (`torch.manual_seed`).
-- Both training and web inference share `src/model.py` and `src/extract_features.py`, preventing train/serving skew.
