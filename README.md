@@ -33,18 +33,8 @@ streamlit run app.py
 # Optional local backup server (http://127.0.0.1:8000)
 python server.py
 ```
-
----
-
-## 3-Question Viva Cheat Sheet
-
-### Q1. How is the dataset split, and why fit `StandardScaler` only on the training set?
-- The RAVDESS dataset is split **80% training / 20% held-out validation** (stratified across all 8 emotions so class balance is preserved; optional `--val-mode speaker` holds out unseen actors).
-- Fitting `StandardScaler` strictly on `X_train` prevents data leakage from validation mean/variance into training. The fitted `scaler.pkl` is saved and reused during inference.
-
-### Q2. Why use `nn.CrossEntropyLoss` without a Softmax layer in `VoiceVibeNet`, and why optimize weighted F1?
-- `nn.CrossEntropyLoss` combines `LogSoftmax` + `NLLLoss` internally for numerical stability; adding a manual Softmax inside `forward()` would distort gradients. `torch.softmax()` is only called during inference to display percentages.
-- RAVDESS has fewer `neutral` clips than other emotions (neutral only has normal intensity), so weighted validation F1 balances precision and recall across unequal class counts.
+## Webapp link
+https://voicevibe-bugs3-1-churros.streamlit.app/
 
 ### Q3. How do MLflow and shared modules keep experiments reproducible?
 - Every Optuna trial logs hyperparameters (`lr`, `hidden_dim`, `dropout`, `batch_size`), epoch-level metrics, confusion matrix artifact, and the best PyTorch model under fixed random seeds (`torch.manual_seed`).
