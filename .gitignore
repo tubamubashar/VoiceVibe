@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+mlflow.db
+mlruns/
+data/
+artifacts_backup/
+src/__pycache__/
+__pycache__/
+*.pyc
+samples/Recording.m4a
+samples/Recording.wav

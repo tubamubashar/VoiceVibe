@@ -209,6 +209,7 @@ def save_confusion_matrix(
     y_pred: np.ndarray,
     class_names: list[str],
     output_path: Path,
+    title: str = "VoiceVibe Validation Confusion Matrix",
 ) -> None:
     cm = confusion_matrix(y_true, y_pred, labels=list(range(len(class_names))))
     fig, ax = plt.subplots(figsize=(8, 6))
@@ -216,7 +217,7 @@ def save_confusion_matrix(
     ax.set_facecolor("#0f0f13")
     disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=class_names)
     disp.plot(ax=ax, cmap="Blues", xticks_rotation=45, colorbar=False, values_format="d")
-    ax.set_title("VoiceVibe Validation Confusion Matrix", color="#F4F4F5", pad=12)
+    ax.set_title(title, color="#F4F4F5", pad=12)
     ax.tick_params(colors="#A1A1AA")
     ax.xaxis.label.set_color("#A1A1AA")
     ax.yaxis.label.set_color("#A1A1AA")
@@ -237,12 +238,13 @@ def main() -> None:
     parser.add_argument("--tracking-uri", type=str, default=None)
     parser.add_argument("--n-trials", type=int, default=15)
     parser.add_argument("--epochs", type=int, default=45)
-    parser.add_argument("--val-size", type=float, default=0.2)
+    parser.add_argument("--val-size", type=float, default=0.15)
+    parser.add_argument("--test-size", type=float, default=0.15)
     parser.add_argument(
         "--val-mode",
         choices=["speaker", "stratified"],
         default="stratified",
-        help="'stratified' uses an 80/20 stratified train/test split; 'speaker' holds out unseen actors.",
+        help="'stratified' makes a 70/15/15 train/val/test split; 'speaker' uses unseen actors for val and test.",
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--n-mfcc", type=int, default=40)
@@ -290,36 +292,42 @@ def main() -> None:
     indices = np.arange(len(X))
     effective_val_mode = args.val_mode
     val_actors: list[int] = []
+    test_actors: list[int] = []
+    # Share of the remaining (non-test) data that goes to validation
+    val_share = args.val_size / (1 - args.test_size)
 
+    # Step 1: lock away the test set. Step 2: split the rest into train and validation.
     if (
         args.val_mode == "speaker"
         and actor_ids is not None
-        and len(np.unique(actor_ids)) >= 5
+        and len(np.unique(actor_ids)) >= 8
     ):
-        gss = GroupShuffleSplit(n_splits=1, test_size=args.val_size, random_state=args.seed)
-        train_idx, val_idx = next(gss.split(indices, y_encoded, groups=actor_ids))
+        outer = GroupShuffleSplit(n_splits=1, test_size=args.test_size, random_state=args.seed)
+        rest_idx, test_idx = next(outer.split(indices, y_encoded, groups=actor_ids))
+        inner = GroupShuffleSplit(n_splits=1, test_size=val_share, random_state=args.seed)
+        tr, va = next(inner.split(rest_idx, y_encoded[rest_idx], groups=actor_ids[rest_idx]))
+        train_idx, val_idx = rest_idx[tr], rest_idx[va]
         val_actors = sorted({int(a) for a in actor_ids[val_idx]})
-        print(
-            f"Split mode : speaker-independent (unseen actors in val: {val_actors})",
-            flush=True,
-        )
+        test_actors = sorted({int(a) for a in actor_ids[test_idx]})
+        print(f"Split mode : speaker-independent (val actors {val_actors}, test actors {test_actors})", flush=True)
     else:
         effective_val_mode = "stratified"
+        rest_idx, test_idx = train_test_split(
+            indices, test_size=args.test_size, random_state=args.seed, stratify=y_encoded
+        )
         train_idx, val_idx = train_test_split(
-            indices,
-            test_size=args.val_size,
-            random_state=args.seed,
-            stratify=y_encoded,
+            rest_idx, test_size=val_share, random_state=args.seed, stratify=y_encoded[rest_idx]
         )
-        print(
-            f"Split mode : stratified {int(round((1-args.val_size)*100))}% train / {int(round(args.val_size*100))}% test (validation)",
-            flush=True,
-        )
+        print("Split mode : stratified train / validation / test", flush=True)
+
+    print(f"Original clips : train={len(train_idx)} val={len(val_idx)} test={len(test_idx)}", flush=True)
 
     X_train = X[train_idx]
     y_train = y_encoded[train_idx]
     X_val = X[val_idx]
     y_val = y_encoded[val_idx]
+    X_test = X[test_idx]
+    y_test = y_encoded[test_idx]
 
     # Append waveform-augmented copies strictly to training split (ZERO leakage into validation!)
     aug_path = args.data_dir / "aug_features.npy"
@@ -342,18 +350,27 @@ def main() -> None:
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train).astype(np.float32)
     X_val_scaled = scaler.transform(X_val).astype(np.float32)
+    X_test_scaled = scaler.transform(X_test).astype(np.float32)
 
     X_train_t = torch.tensor(X_train_scaled, dtype=torch.float32)
     y_train_t = torch.tensor(y_train, dtype=torch.long)
     X_val_t = torch.tensor(X_val_scaled, dtype=torch.float32)
     y_val_t = torch.tensor(y_val, dtype=torch.long)
 
+    test_loader = DataLoader(
+        TensorDataset(
+            torch.tensor(X_test_scaled, dtype=torch.float32),
+            torch.tensor(y_test, dtype=torch.long),
+        ),
+        batch_size=64,
+        shuffle=False,
+    )
+
     input_dim = X_train_scaled.shape[1]
     num_classes = len(class_names)
     num_actors = len(np.unique(actor_ids)) if actor_ids is not None else 0
 
-    if args.tracking_uri:
-        mlflow.set_tracking_uri(args.tracking_uri)
+    mlflow.set_tracking_uri(args.tracking_uri or f"sqlite:///{(ROOT_DIR / 'mlflow.db').as_posix()}")
     mlflow.set_experiment(args.experiment_name)
 
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -368,6 +385,7 @@ def main() -> None:
                 "n_trials": args.n_trials,
                 "train_samples": len(X_train),
                 "val_samples": len(X_val),
+                "test_samples": len(X_test),
                 "input_dim": input_dim,
                 "num_classes": num_classes,
                 "preprocess": preprocess,
@@ -476,7 +494,7 @@ def main() -> None:
             seed=args.seed,
             feature_noise=args.feature_noise,
             label_smoothing=args.label_smoothing,
-            log_epoch_metrics=False,
+            log_epoch_metrics=True,
         )
 
         best_model = VoiceVibeNet(
@@ -487,6 +505,14 @@ def main() -> None:
         )
         best_model.load_state_dict(best_state)
         best_model.eval()
+
+        # The test set is used only here, once, after all tuning is finished
+        test_loss, test_acc, test_f1, test_true, test_pred = evaluate_model(
+            best_model, test_loader, nn.CrossEntropyLoss(), "cpu"
+        )
+        mlflow.log_metrics(
+            {"test_loss": test_loss, "test_accuracy": test_acc, "test_f1_weighted": test_f1}
+        )
 
         model_path = args.artifacts_dir / "best_model.pt"
         config_path = args.artifacts_dir / "model_config.json"
@@ -499,6 +525,8 @@ def main() -> None:
         joblib.dump(scaler, scaler_path)
         joblib.dump(label_encoder, encoder_path)
         save_confusion_matrix(y_true, y_pred, class_names, cm_path)
+        test_cm_path = args.artifacts_dir / "test_confusion_matrix.png"
+        save_confusion_matrix(test_true, test_pred, class_names, test_cm_path, "VoiceVibe Test Confusion Matrix")
 
         model_config = {
             "input_dim": input_dim,
@@ -514,6 +542,9 @@ def main() -> None:
             "feature_set": feature_set,
             "val_mode": effective_val_mode,
             "val_actors": val_actors,
+            "test_actors": test_actors,
+            "test_accuracy": round(float(test_acc), 4),
+            "test_f1_weighted": round(float(test_f1), 4),
             "num_actors": num_actors,
             "aug_copies_train": used_aug_copies,
             "best_val_accuracy": round(final_metrics["val_accuracy"], 4),
@@ -553,14 +584,23 @@ def main() -> None:
             }
         )
         mlflow.log_artifact(str(cm_path))
+        mlflow.log_artifact(str(test_cm_path))
+        mlflow.log_artifact(str(scaler_path), artifact_path="preprocessing")
+        mlflow.log_artifact(str(encoder_path), artifact_path="preprocessing")
         mlflow.log_artifact(str(config_path))
         mlflow.log_artifact(str(exp_path))
 
         log_model_params = inspect.signature(mlflow.pytorch.log_model).parameters
-        if "name" in log_model_params:
-            model_info = mlflow.pytorch.log_model(best_model, name="voicevibe_model")
-        else:
-            model_info = mlflow.pytorch.log_model(best_model, artifact_path="voicevibe_model")
+        log_kwargs = {"name" if "name" in log_model_params else "artifact_path": "voicevibe_model"}
+        if "serialization_format" in log_model_params:
+            # Newer MLflow defaults to "pt2", which fails here without an input example
+            log_kwargs["serialization_format"] = "pickle"
+        model_info = mlflow.pytorch.log_model(best_model, **log_kwargs)
+
+        # Remember where the logged model is, so predict_mlflow.py can load it
+        model_config["mlflow_model_uri"] = model_info.model_uri
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(model_config, f, indent=2)
 
         try:
             mlflow.register_model(model_uri=model_info.model_uri, name="VoiceVibeClassifier")
@@ -571,15 +611,17 @@ def main() -> None:
                 "(use --tracking-uri sqlite:///mlflow.db to enable local Model Registry)."
             )
 
-        print("\nTraining Complete — Final Validation Results:")
+        print("\nTraining Complete — Final Results:")
         print(f"  Validation Mode        : {effective_val_mode}")
         print(f"  Validation Accuracy    : {final_metrics['val_accuracy']:.4f}")
         print(f"  Validation Weighted F1 : {final_metrics['val_f1_weighted']:.4f}")
-        print("\nPer-Emotion Report:")
+        print(f"  TEST Accuracy          : {test_acc:.4f}")
+        print(f"  TEST Weighted F1       : {test_f1:.4f}")
+        print("\nPer-Emotion Report (TEST set):")
         print(
             classification_report(
-                y_true,
-                y_pred,
+                test_true,
+                test_pred,
                 labels=list(range(len(class_names))),
                 target_names=class_names,
                 zero_division=0,

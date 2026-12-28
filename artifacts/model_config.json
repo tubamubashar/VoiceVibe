@@ -1,8 +1,8 @@
 {
   "input_dim": 240,
   "hidden_dim": 256,
-  "dropout": 0.47916566040101616,
-  "lr": 0.0032250604698248683,
+  "dropout": 0.3495744069788197,
+  "lr": 0.0016713175922886388,
   "batch_size": 16,
   "num_classes": 8,
   "classes": [
@@ -21,13 +21,17 @@
   "feature_set": "mfcc_delta2_240",
   "val_mode": "stratified",
   "val_actors": [],
-  "num_actors": 4,
+  "test_actors": [],
+  "test_accuracy": 0.6944,
+  "test_f1_weighted": 0.6847,
+  "num_actors": 24,
   "aug_copies_train": 2,
-  "best_val_accuracy": 0.8333,
-  "best_val_f1_weighted": 0.8308,
-  "best_epoch": 16,
-  "best_trial_id": "trial_10",
+  "best_val_accuracy": 0.75,
+  "best_val_f1_weighted": 0.7515,
+  "best_epoch": 34,
+  "best_trial_id": "trial_14",
   "n_trials": 15,
-  "epochs": 45,
-  "mlflow_run_id": "91a597201eb54b7fb42b57b95f771efe"
+  "epochs": 40,
+  "mlflow_run_id": "25e45442eb86418eaad9451b2c854490",
+  "mlflow_model_uri": "models:/m-86867d44989c40bcb6bfb4f668257e05"
 }
