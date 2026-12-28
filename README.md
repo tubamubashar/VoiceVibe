@@ -17,7 +17,7 @@
 ---
 
 ## Quickstart (Windows PowerShell)
-```powershell
+```window powershell
 # 1. Extract MFCC features from RAVDESS
 python src/extract_features.py --data-dir data/raw --output-dir data/processed --max-actors 0
 
